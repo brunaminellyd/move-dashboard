@@ -687,6 +687,10 @@ body{background:radial-gradient(900px 600px at 8% 10%,rgba(208,132,255,.5),trans
 .ci-body{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--t)}
 .cit.done .ci-tx{text-decoration:line-through;color:var(--tm)}
 .ci-tx{cursor:text}
+.ci-link{color:var(--violet);text-decoration:underline;text-underline-offset:2px;font-weight:500;cursor:pointer;overflow-wrap:anywhere}
+.ci-link:hover{color:var(--violet-dark)}
+.ci-ed{padding:0 5px;min-height:0;border:0;background:transparent;color:var(--tm);font-size:12px;line-height:1.4;cursor:pointer;border-radius:4px}
+.ci-ed:hover{background:var(--violet-pale);color:var(--violet)}
 .ci-tx[data-ci-edit]:hover{background:var(--violet-pale);border-radius:4px}
 .ci-own{display:inline-block;padding:1px 7px;min-height:0;border:0;border-radius:99px;font-size:9.5px;font-weight:700;letter-spacing:.03em;font-family:inherit;cursor:pointer;vertical-align:1px}
 .ci-own.off{cursor:default}
@@ -986,7 +990,7 @@ const S={
   cntFilter:'todos', cntSearch:'', cntView:'lista', cntResp:'todos',
   rondaSearch:'', rondaResp:'todos', rondaFilter:'todos', rondaOpen:{},
   exportLogs:[], firebaseCfg:null, firebaseReady:false,
-  lastCloudSyncAt:'', fechamentos:[],
+  lastCloudSyncAt:'', fechamentos:[], mesAtual:'',
   modal:null, editId:null,
 };
 
@@ -1014,7 +1018,8 @@ function migrateClientObs(c){
   }
 }
 function save(){
-  try{ localStorage.setItem(LS,JSON.stringify({clients:S.clients,contents:S.contents,nextId:S.nextId,exportLogs:S.exportLogs,fechamentos:S.fechamentos||[],firebaseCfg:S.firebaseCfg,lastCloudSyncAt:S.lastCloudSyncAt})); }
+  fchAtualizaProvisorio();
+  try{ localStorage.setItem(LS,JSON.stringify({clients:S.clients,contents:S.contents,nextId:S.nextId,exportLogs:S.exportLogs,fechamentos:S.fechamentos||[],mesAtual:S.mesAtual||'',firebaseCfg:S.firebaseCfg,lastCloudSyncAt:S.lastCloudSyncAt})); }
   catch(e){}
   queueCloudStateSave();
 }
@@ -1031,6 +1036,7 @@ function load(){
       S.nextId=d.nextId||300;
       S.exportLogs=Array.isArray(d.exportLogs)?d.exportLogs:[];
       S.fechamentos=Array.isArray(d.fechamentos)?d.fechamentos:[];
+      S.mesAtual=d.mesAtual||'';
       S.firebaseCfg=d.firebaseCfg||null;
       S.lastCloudSyncAt=d.lastCloudSyncAt||'';
     }
@@ -1076,6 +1082,7 @@ function buildCloudStatePayload(){
     nextId:S.nextId,
     exportLogs:S.exportLogs||[],
     fechamentos:S.fechamentos||[],
+    mesAtual:S.mesAtual||'',
     updatedAtIso:new Date().toISOString(),
     source:'move-dashboard-web'
   };
@@ -1093,6 +1100,7 @@ function applyCloudState(payload){
     S.nextId=payload.nextId||300;
     S.exportLogs=Array.isArray(payload.exportLogs)?payload.exportLogs:[];
     if(Array.isArray(payload.fechamentos)) S.fechamentos=payload.fechamentos;
+    S.mesAtual=payload.mesAtual||'';
     S.lastCloudSyncAt=payload.updatedAtIso||new Date().toISOString();
     save();
     return true;
@@ -1111,7 +1119,7 @@ async function saveCloudStateNow(){
     await fb.db.collection(CLOUD_STATE_COLLECTION).doc(CLOUD_STATE_DOC).set(payload,{merge:true});
     S.lastCloudSyncAt=payload.updatedAtIso;
     setSync('ok');
-    try{ localStorage.setItem(LS,JSON.stringify({clients:S.clients,contents:S.contents,nextId:S.nextId,exportLogs:S.exportLogs,fechamentos:S.fechamentos||[],firebaseCfg:S.firebaseCfg,lastCloudSyncAt:S.lastCloudSyncAt})); }catch(e){}
+    try{ localStorage.setItem(LS,JSON.stringify({clients:S.clients,contents:S.contents,nextId:S.nextId,exportLogs:S.exportLogs,fechamentos:S.fechamentos||[],mesAtual:S.mesAtual||'',firebaseCfg:S.firebaseCfg,lastCloudSyncAt:S.lastCloudSyncAt})); }catch(e){}
     return true;
   }catch(e){
     S.firebaseReady=false;
@@ -1259,6 +1267,26 @@ async function bootstrapCloudState(){
    HELPERS
 ════════════════════════════════════════════ */
 function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+// Texto de item/nota com os links clicáveis. O endereço aparece encurtado, mas o clique usa o link completo.
+// max (opcional) limita os caracteres visíveis, sem nunca cortar o endereço de destino.
+function linkTxt(s,max){
+  const re=/(?:https?:\/\/|www\.)[^\s<>"]+/gi, txt=String(s||'');
+  let h='', pos=0, resta=max||Infinity, m;
+  const solto=function(t){ h+=esc(t.slice(0,resta)); resta-=Math.min(resta,t.length); };
+  while((m=re.exec(txt))&&resta>0){
+    let u=m[0].replace(/[.,;:!?'\]}]+$/,'');
+    while(u.endsWith(')')&&u.split(')').length>u.split('(').length) u=u.slice(0,-1).replace(/[.,;:!?]+$/,'');
+    const href=/^www\./i.test(u)?'https://'+u:u;
+    if(!/^https?:\/\/[^\/?#]*[^\/?#.]/i.test(href)) continue;
+    solto(txt.slice(pos,m.index)); pos=m.index+u.length; re.lastIndex=pos;
+    if(resta<=0) break;
+    const v=u.replace(/^https?:\/\//i,'').replace(/^www\./i,'').replace(/\/$/,''), vis=v.length>40?v.slice(0,39)+'…':v;
+    h+='<a class="ci-link" href="'+esc(href)+'" target="_blank" rel="noopener noreferrer" title="Abrir '+esc(href)+'">'+esc(vis)+'</a>';
+    resta-=Math.min(resta,vis.length);
+  }
+  if(resta>0) solto(txt.slice(pos));
+  return h;
+}
 function ini(n){ return (n||'?').split(' ').slice(0,2).map(w=>w[0]).join('').toUpperCase(); }
 function bdg(cfg,cls){
   if(!cfg) return '';
@@ -1613,7 +1641,7 @@ function renderDash(){
       const fal=Math.max((c.pkg||0)-(c.feitos||0),0);
       const progress=low?' · '+(((Number(c.feitos)||0)/(Number(c.pkg)||1))*100).toLocaleString('pt-BR',{maximumFractionDigits:1})+'% do pacote':'';
       const abertos=(c.pendencias||[]).filter(p=>!p.resolvidoEm);
-      const pendTxt=abertos.length ? (' · ['+((RPEND[abertos[0].responsavel]||RPEND.move).l)+'] '+esc(abertos[0].texto.slice(0,50))) : (c.obs?' · '+esc(c.obs.split('\n')[0].slice(0,50)):'');
+      const pendTxt=abertos.length ? (' · ['+((RPEND[abertos[0].responsavel]||RPEND.move).l)+'] '+linkTxt(abertos[0].texto,50)) : (c.obs?' · '+linkTxt(c.obs.split('\n')[0],50):'');
       const sub=(c.respSM?'SM '+esc(c.respSM)+' · ':'')+esc(c.resp||'sem responsável')+(fal>0?' · faltam '+fal:'')+progress+pendTxt;
       return '<div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:var(--r-sm);background:'+tbg+';margin-bottom:8px;border:1px solid '+tcol+'33">'
         +'<div><div style="font-size:13.5px;font-weight:500;color:var(--t)">'+esc(c.name)+'</div><div style="font-size:11.5px;color:var(--tm);margin-top:3px">'+sub+'</div></div>'
@@ -2012,7 +2040,7 @@ function renderRel(){
         +gargalosCriticos.slice(0,6).map(g=>{
           const cfg=RPEND[g.resp]||RPEND.move;
           return '<div style="font-size:11.5px;color:var(--ts);line-height:1.4;margin-bottom:3px">'
-            +'<strong>'+esc(g.cli)+'</strong>: '+esc(g.txt)
+            +'<strong>'+esc(g.cli)+'</strong>: '+linkTxt(g.txt)
             +' · <span style="color:'+cfg.c+';font-weight:700">['+cfg.l+']</span>'
             +' <span style="color:var(--er);font-weight:600">('+g.d+' dias)</span>'
             +'</div>';
@@ -2080,10 +2108,10 @@ function renderRel(){
           const ageTxt=age===0?'hoje':age+'d';
           const ageWarn=age>=7?' style="color:var(--er);font-weight:700"':'';
           return '<div style="margin-bottom:2px;font-size:11px;line-height:1.35">'
-            +'<strong style="color:'+cfg.c+'">['+cfg.l+']</strong> '+esc(p.texto)+' <span'+ageWarn+' style="color:var(--tm);font-size:10px">('+ageTxt+')</span></div>';
+            +'<strong style="color:'+cfg.c+'">['+cfg.l+']</strong> '+linkTxt(p.texto)+' <span'+ageWarn+' style="color:var(--tm);font-size:10px">('+ageTxt+')</span></div>';
         }).join('')+(abertos.length>3?'<div style="font-size:10px;color:var(--violet)">+ '+(abertos.length-3)+' item(ns) em Clientes…</div>':'');
       } else if((c.obs||'').trim()){
-        obsCell=esc((c.obs||'').trim()).replace(/\n/g,'<br>');
+        obsCell=linkTxt((c.obs||'').trim()).replace(/\n/g,'<br>');
       } else {
         obsCell='<span style="color:var(--tm);font-style:italic">— sem pendências —</span>';
       }
@@ -2417,7 +2445,7 @@ function openModal(mode,tid){
     const hoje=new Date(), dia=hoje.getDate();
     const cur=mesKey(hoje), prev=mesKey(new Date(hoje.getFullYear(),hoje.getMonth()-1,1)), prev2=mesKey(new Date(hoje.getFullYear(),hoje.getMonth()-2,1));
     const def=dia<=7?prev:cur;
-    const fechados=(S.fechamentos||[]).map(function(f){return f.mes;});
+    const fechados=(S.fechamentos||[]).filter(function(f){return !f.provisorio;}).map(function(f){return f.mes;});
     MT.innerHTML='Fechar <em>mês</em>';
     MS.textContent='Fechar mês';
     MB.innerHTML=
@@ -2619,11 +2647,11 @@ function exportPDF(){
         const resp=(p.responsavel||'move').toLowerCase();
         const cfg=RPEND[resp]||RPEND.move;
         const tagDot=isMulti?'<strong style="color:'+cfg.c+'">['+cfg.l+']</strong> ':'';
-        return '<div style="margin-bottom:2px;font-size:8.5px;line-height:1.3">'+tagDot+esc(raw)+' <span style="color:#A39EAE;font-size:8px">('+ageTxt+')</span></div>';
+        return '<div style="margin-bottom:2px;font-size:8.5px;line-height:1.3">'+tagDot+linkTxt(raw)+' <span style="color:#A39EAE;font-size:8px">('+ageTxt+')</span></div>';
       }).join('');
     } else {
       const o=cleanItemText(String(c.obs||'').split(/\r?\n/)[0].trim());
-      obsText=o?'<span style="font-size:8.5px">'+esc(o)+'</span>':'<span style="color:#A39EAE">—</span>';
+      obsText=o?'<span style="font-size:8.5px">'+linkTxt(o)+'</span>':'<span style="color:#A39EAE">—</span>';
     }
     const lowProgress=low&&attentionOrder[c.status]!==undefined
       ?'<span class="pr-att-meta">Pacote: '+(Number(c.feitos)||0)+' de '+(Number(c.pkg)||0)+' ('+(((Number(c.feitos)||0)/(Number(c.pkg)||1))*100).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%)</span>':'';
@@ -2653,11 +2681,11 @@ function exportPDF(){
         const raw=cleanItemText(p.texto);
         const age=ageDays(p.criadoEm);
         const ageTxt=age===0?'hoje':age+'d';
-        return '<div style="font-size:8.5px;line-height:1.25">'+esc(raw)+' <span style="color:#A39EAE">('+ageTxt+')</span></div>';
+        return '<div style="font-size:8.5px;line-height:1.25">'+linkTxt(raw)+' <span style="color:#A39EAE">('+ageTxt+')</span></div>';
       }).join('')+(abertos.length>2?'<div style="font-size:8px;color:#5B108F;font-weight:600">+ '+(abertos.length-2)+' item(ns)…</div>':'');
     } else {
       const o=cleanItemText(String(c.obs||'').split(/\r?\n/)[0].trim());
-      obsCell=o?'<span style="font-size:8.5px">'+esc(o)+'</span>':'<span style="color:#A39EAE">—</span>';
+      obsCell=o?'<span style="font-size:8.5px">'+linkTxt(o)+'</span>':'<span style="color:#A39EAE">—</span>';
     }
     obsCell+=notasPdf(c);
     return '<tr>'
@@ -2876,10 +2904,10 @@ function mesLabel(k,curto){
 function fchData(iso){ const d=new Date(iso); return isNaN(d)?'—':d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'}); }
 
 /* ── Cálculo de um mês (usado no fechamento e no "ao vivo") ── */
-function calcMes(key,ate){
+function calcMes(key,ate,clientes){
   const r=mesRange(key), ini=r.ini.getTime(), fimMes=r.fim.getTime();
   const lim=(ate&&ate.getTime()<fimMes)?ate.getTime():fimMes;
-  const cl=S.clients||[];
+  const cl=clientes||S.clients||[];
   const out={mes:key,parcial:lim<fimMes,cli:cl.length,pkg:0,feitos:0,pct:0,
     st:{em_dia:0,pend:0,atras:0,sem:0},gmn:{f:0,nf:0,at:0,pct:0},
     p:{criadas:0,resolvidas:0,abertas:0,tempo:null,origem:{move:0,cliente:0,terceiro:0}},
@@ -3057,9 +3085,10 @@ function cmpMes(){
     +'<div class="tbl-wrap" style="margin-bottom:16px"><table class="tbl"><thead><tr><th>Responsável</th><th style="text-align:center">Clientes</th><th style="text-align:center">Entregue '+la+'</th><th style="text-align:center">'+(B?'Entregue '+lb:'—')+'</th><th style="text-align:center">Abertas '+la+'</th><th style="text-align:center">'+(B?'Abertas '+lb:'—')+'</th></tr></thead><tbody>'+cmpRespRows(A,B,false)+'</tbody></table></div>';
   h+='<details id="cmp-det"'+(CMP.det?' open':'')+' style="margin-bottom:16px"><summary style="cursor:pointer;font-size:13px;font-weight:600;color:var(--violet)">Ver por cliente ('+A.c.length+')</summary>'
     +'<div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr><th>Cliente</th><th style="text-align:center">Feitos '+la+'</th><th style="text-align:center">'+(B?'Feitos '+lb:'—')+'</th><th style="text-align:center">Variação</th><th>Situação '+la+'</th><th>'+(B?'Situação '+lb:'—')+'</th></tr></thead><tbody>'+cmpCliRows(A,B,false)+'</tbody></table></div></details>';
+  h+=fchAviso();
   h+='<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:11.5px;color:var(--tm);padding-top:12px;border-top:1px solid var(--div)"><span>Fechamentos salvos:</span>'
     +(fs.length?fs.map(function(f){
-      return '<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:99px;border:1px solid var(--bdr);background:var(--card2);color:var(--ts)">'+mesLabel(f.mes,true)+' · '+fchData(f.fechadoEm)
+      return '<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:99px;border:1px solid var(--bdr);background:var(--card2);color:var(--ts)">'+mesLabel(f.mes,true)+' · '+fchData(f.fechadoEm)+(f.provisorio?' (atualiza até o mês virar)':'')
         +(adm?' <button type="button" class="ico del" data-cmp-del="'+f.mes+'" aria-label="Excluir fechamento de '+mesLabel(f.mes)+'" title="Excluir fechamento" style="width:22px;height:22px">✕</button>':'')+'</span>';
     }).join(''):'<span>nenhum ainda</span>')
     +'</div>'
@@ -3101,11 +3130,97 @@ function renderCmp(){
   el.innerHTML=head+(CMP.view==='semana'?cmpSemana():cmpMes());
 }
 
+/* ── Fechamento automático ──
+   Dia 30 (último dia do mês em fevereiro): o fechamento do mês é criado sozinho e
+   acompanha as alterações até o mês virar, para não perder o que for feito no dia 30 e 31.
+   Virada do mês: o fechamento fica definitivo e os contadores são zerados.
+   Roda no painel de quem estiver logado. Se ninguém abrir no dia, roda na próxima abertura,
+   com os mesmos números, porque os dados só mudam pelo painel.
+   S.mesAtual = mês a que os contadores (posts feitos e GMN) se referem. */
+const FCH_DIA=30;
+let FCH_RODANDO=false;
+function fchDiaCorte(k){ const r=mesRange(k), ult=new Date(r.fim.getFullYear(),r.fim.getMonth(),0).getDate(); return Math.min(FCH_DIA,ult); }
+function fchZeraCliente(c){ c.feitos=0; if(normGMN(c.gmn)==='feito') c.gmn='nao_feito'; }
+function fchComSnap(lista,snap){
+  return (lista||[]).filter(function(f){return f.mes!==snap.mes;}).concat([snap])
+    .sort(function(x,y){return x.mes.localeCompare(y.mes);}).slice(-FCH_MAX);
+}
+function fchSnapAuto(key,clientes,anterior,provisorio,agora){
+  const s=calcMes(key,null,clientes);
+  s.parcial=false; s.automatico=true; s.provisorio=provisorio; s.por='automático';
+  s.fechadoEm=(anterior&&anterior.fechadoEm)||agora.toISOString();
+  return s;
+}
+// Decide o que falta fazer. Não altera o estado recebido; devolve null quando não há nada.
+function fchPlano(st,agora){
+  const atual=mesKey(agora), ciclo=st.mesAtual||atual;
+  const f=(st.fechamentos||[]).find(function(x){return x.mes===ciclo;});
+  if(ciclo<atual){
+    const clientes=JSON.parse(JSON.stringify(st.clients||[]));
+    const fechamentos=(!f||f.provisorio)?fchComSnap(st.fechamentos,fchSnapAuto(ciclo,clientes,f,false,agora)):st.fechamentos;
+    clientes.forEach(fchZeraCliente);
+    return {evento:'virada',mes:ciclo,clients:clientes,fechamentos:fechamentos,mesAtual:atual};
+  }
+  if(ciclo===atual&&!f&&agora.getDate()>=fchDiaCorte(atual))
+    return {evento:'fechado',mes:atual,clients:st.clients||[],fechamentos:fchComSnap(st.fechamentos,fchSnapAuto(atual,st.clients||[],null,true,agora)),mesAtual:atual};
+  if(!st.mesAtual) return {evento:'inicio',mes:atual,clients:st.clients||[],fechamentos:st.fechamentos||[],mesAtual:atual};
+  return null;
+}
+// Chamado a cada gravação: mantém o fechamento do dia 30 em dia com o que for editado até a virada.
+function fchAtualizaProvisorio(){
+  if(CLOUD_APPLYING||S.mesAtual!==mesKey()) return;
+  const f=(S.fechamentos||[]).find(function(x){return x.mes===S.mesAtual&&x.provisorio;});
+  if(f) S.fechamentos=fchComSnap(S.fechamentos,fchSnapAuto(f.mes,S.clients,f,true,new Date()));
+}
+function fchEditando(){
+  const a=document.activeElement;
+  return !!S.modal||!!(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&a.closest('#main'));
+}
+async function fchAutomatico(){
+  if(FCH_RODANDO||!CLOUD_BOOTSTRAPPED||CLOUD_SAVING||!hasAuthenticatedSession()||fchEditando()) return;
+  if(!fchPlano(S,new Date())) return;
+  FCH_RODANDO=true;
+  try{
+    // Envia antes qualquer edição que ainda esteja na fila, para ela entrar no fechamento.
+    clearTimeout(CLOUD_SAVE_TIMER);
+    if(SYNC_ST!=='ok'&&!(await saveCloudStateNow())) return;
+    const fb=await initFirebaseClient();
+    const ref=fb.db.collection(CLOUD_STATE_COLLECTION).doc(CLOUD_STATE_DOC);
+    // Transação: com duas pessoas abrindo ao mesmo tempo, só uma fecha e zera.
+    const res=await fb.db.runTransaction(async function(tx){
+      const doc=await tx.get(ref); if(!doc.exists) return null;
+      const v=doc.data()||{}; if(!Array.isArray(v.clients)) return null;
+      const p=fchPlano(v,new Date()); if(!p) return null;
+      const novo={clients:p.clients,fechamentos:p.fechamentos,mesAtual:p.mesAtual,updatedAtIso:new Date().toISOString()};
+      tx.set(ref,novo,{merge:true});
+      return {plano:p,estado:Object.assign({},v,novo)};
+    });
+    if(!res) return;
+    applyCloudState(res.estado); setSync('ok');
+    CMP.a=undefined; CMP.b=undefined;
+    const on=document.querySelector('.view.on'), nome=on?on.id.replace('v-',''):'';
+    if(REND[nome]) REND[nome](); updateBadges();
+    if(res.plano.evento==='fechado') toast(mesLabel(res.plano.mes)+' fechado automaticamente ✓');
+    if(res.plano.evento==='virada') toast(mesLabel(res.plano.mes)+' fechado ✓ · contadores zerados para o novo mês');
+  }catch(e){ console.error('Fechamento automático:',e); }
+  finally{ FCH_RODANDO=false; }
+}
+setInterval(fchAutomatico,60000);
+document.addEventListener('visibilitychange',function(){ if(!document.hidden) fchAutomatico(); });
+function fchAviso(){
+  const k=S.mesAtual||mesKey(), r=mesRange(k), dd=function(d){ return d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'}); };
+  const f=(S.fechamentos||[]).find(function(x){return x.mes===k;});
+  const corte=dd(new Date(r.ini.getFullYear(),r.ini.getMonth(),fchDiaCorte(k))), virada=dd(r.fim);
+  return '<div style="font-size:12px;color:var(--ts);margin-bottom:12px;line-height:1.55"><b>Fechamento automático:</b> '
+    +(f?mesLabel(k)+' já está fechado'+(f.provisorio?' e acompanha as alterações até o mês virar':''):mesLabel(k)+' fecha sozinho em '+corte)
+    +'. Os contadores zeram em '+virada+'.</div>';
+}
+
 /* ── Fechar mês ── */
 function fchPreview(){
   const sel=document.getElementById('fcm-mes'), box=document.getElementById('fcm-prev'), ms=document.getElementById('modal-save');
   if(!sel||!box) return;
-  const k=sel.value, m=calcMes(k,null), ja=(S.fechamentos||[]).some(function(f){return f.mes===k;});
+  const k=sel.value, m=calcMes(k,null), ja=(S.fechamentos||[]).some(function(f){return f.mes===k&&!f.provisorio;});
   box.innerHTML='<b>'+mesLabel(k)+'</b><br>'+m.cli+' clientes · '+m.feitos+' de '+m.pkg+' posts ('+m.pct+'%) · '+m.st.atras+' atrasados<br>'
     +m.p.criadas+' pendências criadas · '+m.p.resolvidas+' resolvidas · '+m.p.abertas+' abertas ao fim'
     +(ja?'<br><span style="color:var(--er);font-weight:600">Este mês já foi fechado. Exclua o fechamento em Relatórios para refazer.</span>':'');
@@ -3114,12 +3229,17 @@ function fchPreview(){
 function fchSalvar(){
   if(!fchAdmin()){ toast('Somente o administrador fecha o mês','er'); return; }
   const key=document.getElementById('fcm-mes').value;
-  if((S.fechamentos||[]).some(function(f){return f.mes===key;})){ toast('Este mês já foi fechado','er'); return; }
+  if((S.fechamentos||[]).some(function(f){return f.mes===key&&!f.provisorio;})){ toast('Este mês já foi fechado','er'); return; }
   const zerar=document.getElementById('fcm-zerar').checked;
   const snap=calcMes(key,null);
   snap.parcial=false; snap.fechadoEm=new Date().toISOString(); snap.por=fchEmail();
-  S.fechamentos=(S.fechamentos||[]).concat([snap]).sort(function(x,y){return x.mes.localeCompare(y.mes);}).slice(-FCH_MAX);
-  if(zerar) S.clients.forEach(function(c){ c.feitos=0; if(normGMN(c.gmn)==='feito') c.gmn='nao_feito'; });
+  S.fechamentos=fchComSnap(S.fechamentos,snap);
+  if(zerar){
+    S.clients.forEach(fchZeraCliente);
+    // Os contadores passam a valer para o mês seguinte, então a virada automática não zera de novo.
+    const prox=mesKey(mesRange(key).fim);
+    if(prox>(S.mesAtual||'')) S.mesAtual=prox;
+  }
   CMP.a=undefined; CMP.b=undefined;
   save(); closeModal(); renderRel();
   toast(mesLabel(key)+' fechado ✓'+(zerar?' · contadores zerados':''));
@@ -3226,12 +3346,14 @@ function ciSugChip(c){
 /* ── Itens (célula Texto / Observações) ── */
 function ciEditForm(texto,tipo,key){
   return '<form class="ci-form" data-ci-save="'+key+'">'
-    +'<input class="srch ci-in" data-ci-in maxlength="300" value="'+esc(texto)+'" aria-label="Texto do item">'
+    +'<input class="srch ci-in" data-ci-in maxlength="2000" value="'+esc(texto)+'" aria-label="Texto do item">'
     +'<div class="ci-act">'+ciTypeSelect('data-ci-type',tipo)
     +'<button type="submit" class="btn btn-p btn-sm">Salvar</button>'
     +'<button type="button" class="btn btn-o btn-sm" data-ci-cancel>Cancelar</button>'
     +'<button type="button" class="ico del" data-ci-del="'+key+'" title="Excluir item" aria-label="Excluir item">✕</button></div></form>';
 }
+// Com link no texto, o clique abre o link; o lápis garante um lugar para editar.
+function ciLapis(texto,key){ return linkTxt(texto).indexOf('<a ')<0?'':'<button type="button" class="ci-ed" data-ci-edit="'+key+'" title="Editar item" aria-label="Editar item">✎</button> '; }
 function ciTask(c,p,done){
   const key=c.id+':'+p.id+':t';
   if(!done&&CI.edit&&CI.edit.k===key) return ciEditForm(p.texto,p.responsavel||'move',key);
@@ -3243,13 +3365,13 @@ function ciTask(c,p,done){
     :'<button type="button" class="ci-own" data-ci-owner="'+c.id+':'+p.id+'" style="background:'+cfg.b+';color:'+cfg.c+'" title="Clique para trocar o responsável">'+cfg.l+'</button>';
   return '<div class="cit'+(done?' done':'')+'">'
     +'<button type="button" class="ci-ck" data-ci-done="'+c.id+':'+p.id+'" aria-label="'+(done?'Reabrir item':'Marcar como resolvido')+'" title="'+(done?'Reabrir':'Marcar como resolvido')+'">✓</button>'
-    +'<div class="ci-body">'+own+' <span class="ci-tx"'+(done?'':' data-ci-edit="'+key+'" role="button" tabindex="0" title="Clique para editar"')+'>'+esc(p.texto)+'</span> '+age+'</div></div>';
+    +'<div class="ci-body">'+own+' <span class="ci-tx"'+(done?'':' data-ci-edit="'+key+'" role="button" tabindex="0" title="Clique para editar"')+'>'+linkTxt(p.texto)+'</span> '+(done?'':ciLapis(p.texto,key))+age+'</div></div>';
 }
 function ciNote(c,n){
   const key=c.id+':'+n.id+':n';
   if(CI.edit&&CI.edit.k===key) return ciEditForm(n.texto,'nota',key);
   return '<div class="cit nota"><span class="ci-dot" aria-hidden="true"></span>'
-    +'<div class="ci-body"><span class="ci-tag">nota</span> <span class="ci-tx" data-ci-edit="'+key+'" role="button" tabindex="0" title="Clique para editar">'+esc(n.texto)+'</span></div></div>';
+    +'<div class="ci-body"><span class="ci-tag">nota</span> <span class="ci-tx" data-ci-edit="'+key+'" role="button" tabindex="0" title="Clique para editar">'+linkTxt(n.texto)+'</span> '+ciLapis(n.texto,key)+'</div></div>';
 }
 function ciCell(c){
   const pend=c.pendencias||[];
@@ -3263,7 +3385,7 @@ function ciCell(c){
     +notas.map(function(n){return ciNote(c,n);}).join('');
   if(CI.add===c.id){
     h+='<form class="ci-form" data-ci-new="'+c.id+'">'
-      +'<input class="srch ci-in" data-ci-newin maxlength="300" placeholder="Novo item…" aria-label="Novo item para '+esc(c.name)+'">'
+      +'<input class="srch ci-in" data-ci-newin maxlength="2000" placeholder="Novo item…" aria-label="Novo item para '+esc(c.name)+'">'
       +'<div class="ci-act">'+ciTypeSelect('data-ci-newtype',CI.type)
       +'<button type="submit" class="btn btn-p btn-sm">Adicionar</button>'
       +'<button type="button" class="btn btn-o btn-sm" data-ci-cancel>Fechar</button></div>'
@@ -3275,7 +3397,7 @@ function ciCell(c){
 }
 function notasPdf(c){
   const n=c.notas||[]; if(!n.length) return '';
-  return n.slice(0,2).map(function(x){return '<div style="font-size:8px;line-height:1.25;color:#6B647A;font-style:italic">nota: '+esc(x.texto)+'</div>';}).join('')
+  return n.slice(0,2).map(function(x){return '<div style="font-size:8px;line-height:1.25;color:#6B647A;font-style:italic">nota: '+linkTxt(x.texto)+'</div>';}).join('')
     +(n.length>2?'<div style="font-size:8px;color:#A39EAE">+ '+(n.length-2)+' nota(s)</div>':'');
 }
 
@@ -3316,6 +3438,7 @@ function ciApplyEdit(key,texto,tipo){
 
 /* ── Eventos ── */
 document.addEventListener('click',function(e){
+  if(e.target&&e.target.closest&&e.target.closest('a.ci-link')) return; // link abre, não edita
   const t=e.target; if(!t||!t.closest) return;
   let x;
   if((x=t.closest('[data-visto]'))){
@@ -3374,7 +3497,7 @@ document.addEventListener('submit',function(e){
   }else{
     if(!txt){ inp.focus(); return; }
     const tipo=f.querySelector('[data-ci-type]').value;
-    CI.edit=null; ciApplyEdit(f.dataset.ciSave,txt.slice(0,300),CI_TYPES[tipo]?tipo:'move'); toast('Item atualizado ✓');
+    CI.edit=null; ciApplyEdit(f.dataset.ciSave,txt.slice(0,2000),CI_TYPES[tipo]?tipo:'move'); toast('Item atualizado ✓');
   }
 });
 document.addEventListener('keydown',function(e){
@@ -3541,7 +3664,7 @@ function clearAuthenticatedSessionData(){
   CLOUD_BOOTSTRAP_IN_PROGRESS=false;
   CLOUD_SAVING=false;
   setSync('idle');
-  S.clients=[]; S.contents=[]; S.exportLogs=[]; S.lastCloudSyncAt=''; S.firebaseReady=false;
+  S.clients=[]; S.contents=[]; S.exportLogs=[]; S.fechamentos=[]; S.mesAtual=''; S.lastCloudSyncAt=''; S.firebaseReady=false;
   try{ localStorage.removeItem(LS); }catch(e){}
 }
 (async()=>{
@@ -3574,6 +3697,7 @@ function clearAuthenticatedSessionData(){
       wait.style.display='none'; form.style.display='none';
       load();
       await bootstrapCloudState();
+      await fchAutomatico();
       renderDash();
       watchFeed();
     },()=>showLogin('Não foi possível verificar o acesso. Confira a conexão e tente novamente.'));
